@@ -19,3 +19,13 @@ t.strictSame(
   ],
 )
 t.strictSame([...cache.values()], [22, 11])
+
+cache.clear()
+t.equal(cache.size, 0)
+t.strictSame([...cache.keys()], [])
+t.strictSame([...cache.entries()], [])
+t.strictSame([...cache.values()], [])
+
+cache.set(1, 33)
+t.strictSame([...cache.entries()], [[1, 33]])
+cache.clear()
