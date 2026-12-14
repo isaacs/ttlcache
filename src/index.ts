@@ -191,6 +191,7 @@ export class TTLCache<K = unknown, V = unknown> {
       this.dispose !== TTLCache.prototype.dispose ? [...this] : []
     this.data.clear()
     this.expirationMap.clear()
+    this.immortalKeys.clear()
     // no need for any purging now
     this.cancelTimer()
     this.expirations = Object.create(null)
