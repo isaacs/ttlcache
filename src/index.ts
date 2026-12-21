@@ -17,8 +17,10 @@ const isPosInt = (n: unknown): n is number =>
 const isPosIntOrInf = (n: unknown): n is number =>
   n === Infinity || isPosInt(n)
 
+/** Reason why an entry is disposed */
 export type DisposeReason = 'set' | 'delete' | 'stale' | 'evict'
 
+/** Function to call when an entry is disposed */
 export type DisposeFunction<K, V> = (
   val: V,
   key: K,
@@ -29,11 +31,23 @@ const TIMER_MAX: TimeInMilliseconds = 2 ** 31 - 1
 
 export type TimeInMilliseconds = number
 
+/** A time to live, in ms or as a `Temporal.Duration` */
+export type TTL = TimeInMilliseconds | Temporal.Duration
+
+// Only use the total() method, so that this works on platforms that
+// do not have the Temporal global.
+const toMs = (ttl: TTL | undefined): number | undefined =>
+  typeof ttl === 'object' && ttl !== null ? ttl.total('milliseconds') : ttl
+
+/** Options for the {@link TTLCache} class */
 export type TTLCacheOptions<K, V> = {
   /** the maximum number of items to store in the cache */
   max?: number
-  /** time in ms to store items, must be positive number */
-  ttl?: TimeInMilliseconds
+  /**
+   * time to store items, in ms or as a `Temporal.Duration`. Must be a
+   * positive integer number of ms, or Infinity.
+   */
+  ttl?: TTL
   /** Update the remaining TTL when getting items */
   updateAgeOnGet?: boolean
   /**
@@ -58,20 +72,25 @@ export type TTLCacheOptions<K, V> = {
   noDisposeOnSet?: boolean
 }
 
+/** Options for the set function */
 export type SetOptions<K, V> = Pick<
   TTLCacheOptions<K, V>,
   'ttl' | 'noUpdateTTL' | 'noDisposeOnSet'
 >
+
+/** Options for the get function */
 export type GetOptions<K, V> = Pick<
   TTLCacheOptions<K, V>,
   'updateAgeOnGet' | 'ttl' | 'checkAgeOnGet'
 >
 
+/** Options for the has function */
 export type HasOptions<K, V> = Pick<
   TTLCacheOptions<K, V>,
   'updateAgeOnHas' | 'ttl' | 'checkAgeOnHas'
 >
 
+/** The TTLCache class */
 export class TTLCache<K = unknown, V = unknown> {
   expirations: Record<number, K[]> = Object.create(null)
   data = new Map<K, V>()
@@ -100,6 +119,7 @@ export class TTLCache<K = unknown, V = unknown> {
     dispose,
     noDisposeOnSet = false,
   }: TTLCacheOptions<K, V> = {}) {
+    ttl = toMs(ttl)
     if (ttl !== undefined && !isPosIntOrInf(ttl)) {
       throw new TypeError(
         'ttl must be positive integer or Infinity if set',
@@ -159,9 +179,10 @@ export class TTLCache<K = unknown, V = unknown> {
     this.timer = t
   }
 
-  // hang onto the timer so we can clearTimeout if all items
-  // are deleted.  Deno doesn't have Timer.unref(), so it
-  // hangs otherwise.
+  /**
+   * hang onto the timer so we can clearTimeout if all items
+   * are deleted. Platforms without Timer.unref() hang otherwise.
+   */
   cancelTimer() {
     if (this.timer) {
       clearTimeout(this.timer)
@@ -170,6 +191,9 @@ export class TTLCache<K = unknown, V = unknown> {
     }
   }
 
+  /**
+   * @deprecated Use {@link cancelTimer} (no "s")
+   */
   cancelTimers() {
     process.emitWarning(
       'TTLCache.cancelTimers has been renamed to ' +
@@ -184,6 +208,7 @@ export class TTLCache<K = unknown, V = unknown> {
       this.dispose !== TTLCache.prototype.dispose ? [...this] : []
     this.data.clear()
     this.expirationMap.clear()
+    this.immortalKeys.clear()
     // no need for any purging now
     this.cancelTimer()
     this.expirations = Object.create(null)
@@ -192,7 +217,16 @@ export class TTLCache<K = unknown, V = unknown> {
     }
   }
 
-  setTTL(key: K, ttl = this.ttl) {
+  setTTL(key: K, ttlOpt: TTL | undefined = this.ttl) {
+    const ttl = toMs(ttlOpt)
+    if (ttl !== undefined && !isPosIntOrInf(ttl)) {
+      throw new TypeError('ttl must be positive integer or Infinity')
+    }
+    // A missing key has no TTL to set. With no ttl given and no
+    // default, keep the current expiration.
+    if (ttl === undefined || !this.data.has(key)) {
+      return
+    }
     const current = this.expirationMap.get(key)
     if (current !== undefined) {
       // remove from the expirations list, so it isn't purged
@@ -204,7 +238,7 @@ export class TTLCache<K = unknown, V = unknown> {
       }
     }
 
-    if (ttl && ttl !== Infinity) {
+    if (ttl !== Infinity) {
       this.immortalKeys.delete(key)
       const expiration = Math.floor(now() + ttl)
       this.expirationMap.set(key, expiration)
@@ -223,11 +257,12 @@ export class TTLCache<K = unknown, V = unknown> {
     key: K,
     val: V,
     {
-      ttl = this.ttl,
+      ttl: ttlOpt = this.ttl,
       noUpdateTTL = this.noUpdateTTL,
       noDisposeOnSet = this.noDisposeOnSet,
     }: SetOptions<K, V> = {},
   ) {
+    const ttl = toMs(ttlOpt)
     if (!isPosIntOrInf(ttl)) {
       throw new TypeError('ttl must be positive integer or Infinity')
     }
@@ -245,8 +280,8 @@ export class TTLCache<K = unknown, V = unknown> {
         }
       }
     } else {
-      this.setTTL(key, ttl)
       this.data.set(key, val)
+      this.setTTL(key, ttl)
     }
 
     while (this.size > this.max) {
@@ -356,6 +391,20 @@ export class TTLCache<K = unknown, V = unknown> {
         }
         return
       }
+    }
+
+    // only immortal entries are left, so evict the oldest of those
+    let s = this.size - this.max
+    const entries: [K, V][] = []
+    for (const key of this.immortalKeys) {
+      if (s-- <= 0) break
+      entries.push([key, this.data.get(key) as V])
+      this.data.delete(key)
+      this.expirationMap.delete(key)
+      this.immortalKeys.delete(key)
+    }
+    for (const [key, val] of entries) {
+      this.dispose(val, key, 'evict')
     }
   }
 

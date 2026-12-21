@@ -70,9 +70,10 @@ Create a new `TTLCache` object.
 - `max` The max number of items to keep in the cache. Must be
   positive integer or `Infinity`, defaults to `Infinity` (ie,
   limited only by TTL, not by item count).
-- `ttl` The max time in ms to store items. Overridable on the `set()`
-  method. Must be a positive integer or `Infinity` (see note
-  below about immortality hazards). If `undefined` in
+- `ttl` The max time to store items, as a number of ms or a
+  `Temporal.Duration`. Overridable on the `set()` method. Must be a
+  positive integer number of ms, or `Infinity` (see note below
+  about immortality hazards). If `undefined` in
   constructor, then a TTL _must_ be provided in each `set()`
   call.
 - `updateAgeOnGet` Should the age of an item be updated when it is
@@ -244,9 +245,11 @@ will never expire. As it does not expire, its TTL is not
 tracked, and `getRemainingTTL()` will return `Infinity` for that
 key.
 
-If you do this, then the item will never be purged. Create
-enough immortal values, and the cache will grow to consume all
-available memory. If find yourself doing this, it's _probably_
+If you do this, then the item will never expire. If `max` is set,
+then immortal items are evicted only when no other items are left
+to evict, oldest first. With no `max`, create enough immortal
+values, and the cache will grow to consume all available memory.
+If find yourself doing this, it's _probably_
 better to use a different data structure, such as a `Map` or
 plain old object to store values, as it will have better
 performance and the hazards will be more obvious.

@@ -1,5 +1,9 @@
 {
   "compilerOptions": {
+    "lib": [
+      "es2022",
+      "esnext.temporal"
+    ],
     "types": [
       "node"
     ],
