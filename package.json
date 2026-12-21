@@ -1,6 +1,6 @@
 {
   "name": "@isaacs/ttlcache",
-  "version": "2.1.5",
+  "version": "3.0.0",
   "files": [
     "dist",
     "src"
