@@ -4,6 +4,7 @@ import {
   fakeClock,
   type FakeClock,
   mockImport,
+  spyOn,
   stub,
   test,
 } from 'ubqtest'
@@ -277,4 +278,23 @@ test('validate the TTL even if the timer has not fired', async () => {
   assert.equal(c.size, 0)
   assert.equal(c.get(1, { checkAgeOnGet: false }), undefined)
   assert.equal(c.has(2, { checkAgeOnHas: false }), false)
+})
+
+test('cancelTimers warns and cancels the timer', () => {
+  const warn = spyOn(process, 'emitWarning', () => {})
+  const c = new TTLCache<number, number>({ ttl: 10 })
+  c.set(1, 1)
+  assert.equal(typeof c.timer, 'object')
+  c.cancelTimers()
+  assert.equal(c.timer, undefined)
+  assert.wasCalledTimes(warn, 1)
+  assert.wasCalledWith(warn, [/renamed to TTLCache\.cancelTimer /])
+})
+
+test('purgeStale removes an expiration with no key list', () => {
+  const c = new TTLCache<number, number>({ ttl: 10 })
+  //@ts-expect-error
+  c.expirations[0] = undefined
+  c.purgeStale()
+  assert.deepEqual(Object.keys(c.expirations), [])
 })

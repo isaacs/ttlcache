@@ -4,14 +4,12 @@
 // and managed very efficiently by V8.
 
 //oxlint-disable eslint/guard-for-in
-/* c8 ignore start */
 const perf =
   typeof performance === 'object' &&
   performance &&
   typeof performance.now === 'function'
     ? performance
     : Date
-/* c8 ignore stop */
 
 const now = () => perf.now()
 const isPosInt = (n: unknown): n is number =>
@@ -154,9 +152,8 @@ export class TTLCache<K = unknown, V = unknown> {
       Math.min(TIMER_MAX, Math.max(0, ttl)),
     )
 
-    /* c8 ignore start - affordance for non-node envs */
+    // affordance for non-node envs
     if (t.unref) t.unref()
-    /* c8 ignore stop */
 
     this.timerExpiration = expiration
     this.timer = t
@@ -173,7 +170,6 @@ export class TTLCache<K = unknown, V = unknown> {
     }
   }
 
-  /* c8 ignore start */
   cancelTimers() {
     process.emitWarning(
       'TTLCache.cancelTimers has been renamed to ' +
@@ -182,7 +178,6 @@ export class TTLCache<K = unknown, V = unknown> {
     )
     return this.cancelTimer()
   }
-  /* c8 ignore stop */
 
   clear() {
     const entries =
@@ -375,11 +370,9 @@ export class TTLCache<K = unknown, V = unknown> {
         return
       }
 
-      /* c8 ignore start
-       * mysterious need for a guard here?
-       * https://github.com/isaacs/ttlcache/issues/26 */
+      // mysterious need for a guard here?
+      // https://github.com/isaacs/ttlcache/issues/26
       const keys = [...(this.expirations[exp] || [])]
-      /* c8 ignore stop */
       const entries: [K, V][] = []
       delete this.expirations[exp]
       for (const key of keys) {
