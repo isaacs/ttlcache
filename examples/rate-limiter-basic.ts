@@ -4,8 +4,8 @@
 // Note that this means that you can end up spiking up to (2x-1)
 // the maxHits within any given window of the specified ttl.
 
-import { TTLCache } from '@isaacs/ttlcache'
-import type { TTLCacheOptions } from '@isaacs/ttlcache'
+import { TTLCache } from '../src/index.ts'
+import type { TTLCacheOptions } from '../src/index.ts'
 
 export interface Options<K> extends TTLCacheOptions<K, number> {
   maxHits: number
