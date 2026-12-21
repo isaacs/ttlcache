@@ -38,14 +38,15 @@
   "license": "BlueOak-1.0.0",
   "scripts": {
     "prepare": "tshy",
-    "test": "tap",
-    "snap": "tap",
+    "test": "ubq",
+    "snap": "ubq --update",
     "preversion": "npm test",
     "postversion": "git push origin --follow-tags",
     "format": "oxfmt",
     "typedoc": "typedoc",
     "lint": "oxlint --fix src test",
     "postsnap": "npm run lint",
+    "posttest": "npm run lint",
     "postlint": "npm run format"
   },
   "tshy": {
@@ -63,13 +64,18 @@
     "@types/node": "^26.6.12",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
-    "tap": "^21.7.4",
-    "tshy": "^5.1.0"
+    "tshy": "^5.1.0",
+    "ubqtest": "^1.11.0"
   },
   "engines": {
     "node": ">=12"
   },
   "type": "module",
   "types": "./dist/commonjs/index.d.ts",
-  "module": "./dist/esm/index.min.js"
+  "module": "./dist/esm/index.min.js",
+  "ubq": {
+    "include": [
+      "test/**/*.ts"
+    ]
+  }
 }

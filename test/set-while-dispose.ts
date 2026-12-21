@@ -1,38 +1,36 @@
-import t from 'tap'
-const clock = t.clock
-clock.enter()
+import { assert, fakeClock, test } from 'ubqtest'
+import { TTLCache } from '../src/index.ts'
 
-const { TTLCache } =
-  await t.mockImport<typeof import('@isaacs/ttlcache')>('@isaacs/ttlcache')
-
-t.test('eviction', async t => {
+test('eviction', () => {
+  const clock = fakeClock({ now: 1 })
+  const start = Math.floor(performance.now())
   let didReSet = false
   const c = new TTLCache({
     max: 2,
     ttl: 1000,
     noDisposeOnSet: true,
     dispose: (value, key, reason) => {
-      t.equal(reason, 'evict')
+      assert.equal(reason, 'evict')
       if (!didReSet) {
-        t.equal(key, 'key')
+        assert.equal(key, 'key')
         didReSet = true
-        t.equal(value, 'val')
+        assert.equal(value, 'val')
         c.set('key', 'otherval')
       } else {
-        t.equal(key, 'x')
-        t.equal(value, 'y')
+        assert.equal(key, 'x')
+        assert.equal(value, 'y')
       }
     },
   })
 
   c.set('key', 'val')
-  clock.advance(1)
+  clock.tickSync(1)
   c.set('x', 'y')
-  clock.advance(1)
+  clock.tickSync(1)
   c.set('a', 'b')
 
-  t.match(c, {
-    expirations: { '1003': ['a', 'key'] },
+  assert.match(c, {
+    expirations: { [start + 1002]: ['a', 'key'] },
     data: new Map([
       ['key', 'otherval'],
       ['a', 'b'],
@@ -42,34 +40,36 @@ t.test('eviction', async t => {
   c.cancelTimer()
 })
 
-t.test('stale', async t => {
+test('stale', () => {
+  const clock = fakeClock({ now: 1 })
+  const start = Math.floor(performance.now())
   let didReSet = false
   const c = new TTLCache({
     ttl: 2,
     noDisposeOnSet: true,
     dispose: (value, key, reason) => {
-      t.equal(reason, 'stale')
+      assert.equal(reason, 'stale')
       if (!didReSet) {
-        t.equal(key, 'key')
+        assert.equal(key, 'key')
         didReSet = true
-        t.equal(value, 'val')
+        assert.equal(value, 'val')
         c.set('key', 'otherval')
       } else {
-        t.equal(key, 'x')
-        t.equal(value, 'y')
+        assert.equal(key, 'x')
+        assert.equal(value, 'y')
       }
     },
   })
 
   c.set('key', 'val')
-  clock.advance(1)
+  clock.tickSync(1)
   c.set('x', 'y')
-  clock.advance(1)
+  clock.tickSync(1)
   c.set('a', 'b')
-  clock.advance(1)
+  clock.tickSync(1)
 
-  t.match(c, {
-    expirations: { '7': ['key', 'a'] },
+  assert.match(c, {
+    expirations: { [start + 4]: ['key', 'a'] },
     data: new Map([
       ['key', 'otherval'],
       ['a', 'b'],
