@@ -29,6 +29,11 @@ export type DisposeReason = 'set' | 'delete' | 'stale' | 'evict'
 
 /**
  * A function that is called when an item is removed from the cache.
+ *
+ * It is called after the item is fully removed, so it is safe to add
+ * the item again at that point. However, a `set()` of the same key when
+ * `reason` is `'set'` can recurse forever, unless that `set()` has the
+ * `noDisposeOnSet` option.
  */
 export type DisposeFunction<K, V> = (
   val: V,
@@ -55,34 +60,86 @@ const toMs = (ttl: TTL | undefined): number | undefined =>
  * Options for the {@link TTLCache} constructor
  */
 export type TTLCacheOptions<K, V> = {
-  /** the maximum number of items to store in the cache */
+  /**
+   * The maximum number of items to store in the cache. Must be a
+   * positive integer or `Infinity`.
+   *
+   * When the cache is over this limit, the items that expire soonest
+   * are evicted. Items that do not expire are evicted last, oldest
+   * first.
+   *
+   * @default Infinity
+   */
   max?: number
   /**
-   * time to store items, in ms or as a `Temporal.Duration`. Must be a
-   * positive integer number of ms, or Infinity.
+   * The time to store items, in ms or as a `Temporal.Duration`. Must be
+   * a positive integer number of ms, or `Infinity`.
+   *
+   * If this is not set in the constructor, then each `set()` call must
+   * give a `ttl`.
+   *
+   * An item with a `ttl` of `Infinity` does not expire. If `max` is
+   * not set, then such items stay until they are deleted, and enough
+   * of them will use all available memory.
    */
   ttl?: TTL
-  /** Update the remaining TTL when getting items */
+  /**
+   * Start the TTL of an item again each time that `get()` returns it.
+   *
+   * This can act like a least-recently-used cache. If you use it that
+   * way, consider [`lru-cache`](http://npm.im/lru-cache), which is
+   * much more optimized for that case.
+   *
+   * @default false
+   */
   updateAgeOnGet?: boolean
   /**
-   * Check the remaining age when getting items. Note that if this is not
-   * set, then it's possible to get expired items that have not yet been
-   * preemptively purged.
+   * Check the remaining age when getting items. An item that is past
+   * its TTL is deleted, and `get()` returns `undefined`.
+   *
+   * Note that if this is not set, then it's possible to get expired
+   * items that have not yet been preemptively purged, because the timer
+   * has not fired yet.
+   *
+   * @default false
    */
   checkAgeOnGet?: boolean
-  /** Update the remaining TTL when checking for an item's presence */
+  /**
+   * Start the TTL of an item again each time that `has()` finds it.
+   *
+   * @default false
+   */
   updateAgeOnHas?: boolean
   /**
-   * Check the remaining age when checking for an items presence. Note that if
-   * this is not set, then expired items will return `true` if they have not yet
-   * been preemptively purged.
+   * Check the remaining age when checking for an item's presence. An
+   * item that is past its TTL is deleted, and `has()` returns `false`.
+   *
+   * Note that if this is not set, then expired items will return `true`
+   * if they have not yet been preemptively purged.
+   *
+   * @default false
    */
   checkAgeOnHas?: boolean
-  /** do not update the TTL when setting a new value for an existing key */
+  /**
+   * Do not update the TTL when setting a new value for an existing key.
+   *
+   * The TTL is always updated if the item is expired, since that is
+   * treated as a new `set()`.
+   *
+   * @default false
+   */
   noUpdateTTL?: boolean
-  /** A function to call when an item is removed from the cache */
+  /**
+   * A function to call with `(value, key, reason)` when an item is
+   * removed from the cache. See {@link DisposeFunction} and
+   * {@link DisposeReason}.
+   */
   dispose?: DisposeFunction<K, V>
-  /** Do not call `dispose` when setting an existing key to a new value */
+  /**
+   * Do not call `dispose` when setting an existing key to a new value.
+   *
+   * @default false
+   */
   noDisposeOnSet?: boolean
 }
 
@@ -113,7 +170,6 @@ export type HasOptions<K, V> = Pick<
   'updateAgeOnHas' | 'ttl' | 'checkAgeOnHas'
 >
 
-/** The TTLCache class */
 // Integer object keys are only kept sorted below 2**32 - 1. An
 // expiration time can be larger than that, so each one is split
 // into a high part and a low part, which are both in that range.
