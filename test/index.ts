@@ -7,9 +7,9 @@ const { TTLCache } =
   await t.mockImport<typeof import('@isaacs/ttlcache')>('@isaacs/ttlcache')
 
 const floor = (t: Test, n: number, e: number, msg?: string) =>
-  msg ?
-    t.equal(Math.floor(n), Math.floor(e), msg)
-  : t.equal(Math.floor(n), Math.floor(e))
+  msg
+    ? t.equal(Math.floor(n), Math.floor(e), msg)
+    : t.equal(Math.floor(n), Math.floor(e))
 
 t.test('use date if performance unavailable', async t => {
   // @ts-ignore

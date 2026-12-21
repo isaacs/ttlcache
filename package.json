@@ -2,12 +2,13 @@
   "name": "@isaacs/ttlcache",
   "version": "2.1.5",
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
-  "main": "./dist/commonjs/index.js",
+  "main": "./dist/commonjs/index.min.js",
   "exports": {
     "./package.json": "./package.json",
-    ".": {
+    "./raw": {
       "import": {
         "types": "./dist/esm/index.d.ts",
         "default": "./dist/esm/index.js"
@@ -15,6 +16,16 @@
       "require": {
         "types": "./dist/commonjs/index.d.ts",
         "default": "./dist/commonjs/index.js"
+      }
+    },
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.min.js"
+      },
+      "require": {
+        "types": "./dist/commonjs/index.d.ts",
+        "default": "./dist/commonjs/index.min.js"
       }
     }
   },
@@ -27,15 +38,12 @@
   "license": "BlueOak-1.0.0",
   "scripts": {
     "prepare": "tshy",
-    "pretest": "npm run prepare",
-    "presnap": "npm run prepare",
     "test": "tap",
     "snap": "tap",
     "preversion": "npm test",
-    "postversion": "npm publish",
-    "prepublishOnly": "git push origin --follow-tags",
-    "format": "prettier --write .",
-    "typedoc": "typedoc --tsconfig ./.tshy/esm.json ./src/*.ts",
+    "postversion": "git push origin --follow-tags",
+    "format": "oxfmt",
+    "typedoc": "typedoc",
     "lint": "oxlint --fix src test",
     "postsnap": "npm run lint",
     "postlint": "npm run format"
@@ -43,23 +51,25 @@
   "tshy": {
     "exports": {
       "./package.json": "./package.json",
-      ".": "./src/index.ts"
+      "./raw": "./src/index.ts"
+    },
+    "bundle": {
+      ".": "./raw"
     },
     "selfLink": false
   },
   "devDependencies": {
-    "@types/node": "^25.9.1",
-    "oxlint": "^1.66.0",
-    "oxlint-tsgolint": "^0.23.0",
-    "prettier": "^3.8.3",
+    "@isaacs/typedoc": "^1.0.3",
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "tap": "^21.7.4",
-    "tshy": "^4.1.2",
-    "typedoc": "^0.28.19"
+    "tshy": "^5.1.0"
   },
   "engines": {
     "node": ">=12"
   },
   "type": "module",
   "types": "./dist/commonjs/index.d.ts",
-  "module": "./dist/esm/index.js"
+  "module": "./dist/esm/index.min.js"
 }

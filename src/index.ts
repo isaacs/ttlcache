@@ -6,13 +6,11 @@
 //oxlint-disable eslint/guard-for-in
 /* c8 ignore start */
 const perf =
-  (
-    typeof performance === 'object' &&
-    performance &&
-    typeof performance.now === 'function'
-  ) ?
-    performance
-  : Date
+  typeof performance === 'object' &&
+  performance &&
+  typeof performance.now === 'function'
+    ? performance
+    : Date
 /* c8 ignore stop */
 
 const now = () => perf.now()
@@ -286,12 +284,11 @@ export class TTLCache<K = unknown, V = unknown> {
 
   getRemainingTTL(key: K) {
     const expiration = this.expirationMap.get(key)
-    return (
-      expiration === Infinity ? expiration
-      : expiration !== undefined ?
-        Math.max(0, Math.ceil(expiration - now()))
-      : 0
-    )
+    return expiration === Infinity
+      ? expiration
+      : expiration !== undefined
+        ? Math.max(0, Math.ceil(expiration - now()))
+        : 0
   }
 
   get(
