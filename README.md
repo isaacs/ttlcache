@@ -181,36 +181,16 @@ when their TTL expires.
 This allows the process to exit normally on Deno and other
 platforms that lack Node's `Timer.unref()` method.
 
-## Internal Methods
+### `cache.purgeStale()`
 
-You should not ever call these, they are managed automatically.
+Removes items which have expired. Called automatically by the
+internal timer, so you do not usually need to call it. A subclass
+can override it to act after each purge.
 
-### `purgeStale`
+### `cache.dispose`
 
-**Internal**
-
-Removes items which have expired. Called automatically.
-
-### `purgeToCapacity`
-
-**Internal**
-
-Removes soonest-expiring items when the capacity limit is reached. Called
-automatically.
-
-### `dispose`
-
-**Internal**
-
-Called when an item is removed from the cache and should be disposed. Set
-this on the constructor options.
-
-### `setTimer`
-
-**Internal**
-
-Called when an item with a ttl is added. This ensures that only one timer
-is setup at once. Called automatically.
+The function that is called when an item is removed from the
+cache. Set this in the constructor options.
 
 ## Algorithm
 
@@ -230,6 +210,11 @@ fairly good performance:
   tested at the time of this module's creation, but most particularly V8
   (the engine in Node.js).
 
+The sorted order only holds for integer keys below `2**32 - 1`. An
+expiration time in ms can be larger than that, so the object has two
+levels. The first level key is the expiration time divided by
+`2**31`, and the second level key is the remainder.
+
 When it is time to prune, we can always walk the null-prototype object in
 iteration order, deleting items until we come to the first key greater than
 the current time.
@@ -237,6 +222,9 @@ the current time.
 Thus, the `start` time doesn't need to be tracked, only the expiration
 time. When an item age is updated (either explicitly on `get()`, or by
 setting to a new value), it is deleted and re-inserted.
+
+The data structures, the timer, and the methods that manage them are
+private, and cannot be reached from outside the class.
 
 ## Immortality Hazards
 

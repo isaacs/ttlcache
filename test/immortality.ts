@@ -3,49 +3,30 @@ import { TTLCache } from '../src/index.ts'
 
 test('an entry with ttl Infinity does not expire', () => {
   const clock = fakeClock({ now: 1 })
-  const start = Math.floor(performance.now())
 
   const c = new TTLCache({ ttl: Infinity })
   c.set(1, 1, { ttl: Infinity })
   assert.equal(c.getRemainingTTL(1), Infinity)
   c.set(2, 2, { ttl: 100 })
   assert.equal(c.getRemainingTTL(2), 100)
-
-  assert.match(c, {
-    expirations: { [start + 100]: [2] },
-    data: new Map([
-      [1, 1],
+  assert.deepEqual(
+    [...c],
+    [
       [2, 2],
-    ]),
-    expirationMap: new Map([
-      [1, Infinity],
-      [2, start + 100],
-    ]),
-    ttl: Infinity,
-    max: Infinity,
-    updateAgeOnGet: false,
-    noUpdateTTL: false,
-  })
+      [1, 1],
+    ],
+  )
+  assert.equal(c.ttl, Infinity)
+  assert.equal(c.max, Infinity)
 
   clock.tickSync(200)
-  assert.match(c, {
-    expirations: {},
-    data: new Map([[1, 1]]),
-    expirationMap: new Map([[1, Infinity]]),
-    ttl: Infinity,
-    max: Infinity,
-    updateAgeOnGet: false,
-    noUpdateTTL: false,
-  })
+  assert.deepEqual([...c], [[1, 1]])
+  assert.equal(c.getRemainingTTL(1), Infinity)
+  assert.equal(c.getRemainingTTL(2), 0)
 
   c.set(1, 2, { ttl: 100 })
-  assert.match(c, {
-    expirations: { [start + 300]: [1] },
-    data: new Map([[1, 2]]),
-    expirationMap: new Map([[1, start + 300]]),
-    ttl: Infinity,
-    max: Infinity,
-    updateAgeOnGet: false,
-    noUpdateTTL: false,
-  })
+  assert.deepEqual([...c], [[1, 2]])
+  assert.equal(c.getRemainingTTL(1), 100)
+  clock.tickSync(101)
+  assert.deepEqual([...c], [])
 })

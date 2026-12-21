@@ -1,7 +1,7 @@
 // A simple TTL cache with max capacity option, ms resolution,
 // autopurge, and reasonably optimized performance
-// Relies on the fact that integer Object keys are kept sorted,
-// and managed very efficiently by V8.
+// Relies on the fact that integer Object keys below 2**32 - 1 are
+// kept sorted, and managed very efficiently by V8.
 
 //oxlint-disable eslint/guard-for-in
 const perf =
@@ -17,10 +17,19 @@ const isPosInt = (n: unknown): n is number =>
 const isPosIntOrInf = (n: unknown): n is number =>
   n === Infinity || isPosInt(n)
 
-/** Reason why an entry is disposed */
+/**
+ * The reason that an item was removed from the cache.
+ *
+ * - `'set'`: a new value replaced it
+ * - `'delete'`: {@link TTLCache#delete} or {@link TTLCache#clear} removed it
+ * - `'stale'`: its TTL expired
+ * - `'evict'`: the cache was over {@link TTLCacheOptions.max}
+ */
 export type DisposeReason = 'set' | 'delete' | 'stale' | 'evict'
 
-/** Function to call when an entry is disposed */
+/**
+ * A function that is called when an item is removed from the cache.
+ */
 export type DisposeFunction<K, V> = (
   val: V,
   key: K,
@@ -29,6 +38,9 @@ export type DisposeFunction<K, V> = (
 
 const TIMER_MAX: TimeInMilliseconds = 2 ** 31 - 1
 
+/**
+ * A number of milliseconds
+ */
 export type TimeInMilliseconds = number
 
 /** A time to live, in ms or as a `Temporal.Duration` */
@@ -39,7 +51,9 @@ export type TTL = TimeInMilliseconds | Temporal.Duration
 const toMs = (ttl: TTL | undefined): number | undefined =>
   typeof ttl === 'object' && ttl !== null ? ttl.total('milliseconds') : ttl
 
-/** Options for the {@link TTLCache} class */
+/**
+ * Options for the {@link TTLCache} constructor
+ */
 export type TTLCacheOptions<K, V> = {
   /** the maximum number of items to store in the cache */
   max?: number
@@ -72,42 +86,112 @@ export type TTLCacheOptions<K, V> = {
   noDisposeOnSet?: boolean
 }
 
-/** Options for the set function */
+/**
+ * Options for {@link TTLCache#set}. Each one defaults to the value that
+ * was set in the constructor.
+ */
 export type SetOptions<K, V> = Pick<
   TTLCacheOptions<K, V>,
   'ttl' | 'noUpdateTTL' | 'noDisposeOnSet'
 >
 
-/** Options for the get function */
+/**
+ * Options for {@link TTLCache#get}. Each one defaults to the value that
+ * was set in the constructor.
+ */
 export type GetOptions<K, V> = Pick<
   TTLCacheOptions<K, V>,
   'updateAgeOnGet' | 'ttl' | 'checkAgeOnGet'
 >
 
-/** Options for the has function */
+/**
+ * Options for {@link TTLCache#has}. Each one defaults to the value that
+ * was set in the constructor.
+ */
 export type HasOptions<K, V> = Pick<
   TTLCacheOptions<K, V>,
   'updateAgeOnHas' | 'ttl' | 'checkAgeOnHas'
 >
 
 /** The TTLCache class */
-export class TTLCache<K = unknown, V = unknown> {
-  expirations: Record<number, K[]> = Object.create(null)
-  data = new Map<K, V>()
-  expirationMap = new Map<K, number>()
-  ttl?: number
-  max: number
-  updateAgeOnGet: boolean
-  updateAgeOnHas: boolean
-  noUpdateTTL: boolean
-  noDisposeOnSet: boolean
-  checkAgeOnGet: boolean
-  checkAgeOnHas: boolean
-  dispose: DisposeFunction<K, V>
-  timer?: ReturnType<typeof setTimeout>
-  timerExpiration?: number
-  immortalKeys = new Set<K>()
+// Integer object keys are only kept sorted below 2**32 - 1. An
+// expiration time can be larger than that, so each one is split
+// into a high part and a low part, which are both in that range.
+const SPLIT = 2 ** 31
 
+const isEmpty = (o: object) => {
+  for (const _ in o) return false
+  return true
+}
+
+/**
+ * A cache where each item expires after a time to live (TTL).
+ *
+ * Items are stored in the order that they expire, and are removed by a
+ * timer when their TTL is over. If {@link TTLCacheOptions.max} is set,
+ * then the items that expire soonest are evicted when the cache is over
+ * capacity.
+ *
+ * @example
+ * ```ts
+ * const cache = new TTLCache<string, number>({ max: 10000, ttl: 1000 })
+ * cache.set('a', 1)
+ * cache.get('a') // 1
+ * // 1 second later
+ * cache.get('a') // undefined
+ * ```
+ */
+export class TTLCache<K = unknown, V = unknown> {
+  /**
+   * The default TTL in ms, if one was set. See {@link TTLCacheOptions.ttl}
+   */
+  ttl?: number
+  /**
+   * The maximum number of items to store. See {@link TTLCacheOptions.max}
+   */
+  max: number
+  /**
+   * See {@link TTLCacheOptions.updateAgeOnGet}
+   */
+  updateAgeOnGet: boolean
+  /**
+   * See {@link TTLCacheOptions.updateAgeOnHas}
+   */
+  updateAgeOnHas: boolean
+  /**
+   * See {@link TTLCacheOptions.noUpdateTTL}
+   */
+  noUpdateTTL: boolean
+  /**
+   * See {@link TTLCacheOptions.noDisposeOnSet}
+   */
+  noDisposeOnSet: boolean
+  /**
+   * See {@link TTLCacheOptions.checkAgeOnGet}
+   */
+  checkAgeOnGet: boolean
+  /**
+   * See {@link TTLCacheOptions.checkAgeOnHas}
+   */
+  checkAgeOnHas: boolean
+  /**
+   * The function that is called when an item is removed from the cache.
+   * Set this in the constructor options.
+   */
+  dispose: DisposeFunction<K, V>
+
+  // high part of expiration => low part of expiration => keys
+  #expirations: Record<number, Record<number, K[]>> = Object.create(null)
+  #data = new Map<K, V>()
+  #expirationMap = new Map<K, number>()
+  #immortalKeys = new Set<K>()
+  #timer?: ReturnType<typeof setTimeout>
+  #timerExpiration?: number
+
+  /**
+   * @throws TypeError if `ttl` or `max` is not a positive integer or
+   * `Infinity`, or if `dispose` is not a function
+   */
   constructor({
     max = Infinity,
     ttl,
@@ -144,29 +228,25 @@ export class TTLCache<K = unknown, V = unknown> {
     } else {
       this.dispose = (_, __, ___) => {}
     }
-
-    this.timer = undefined
-    this.timerExpiration = undefined
   }
 
-  setTimer(expiration: number, ttl: number) {
-    if (this.timerExpiration && this.timerExpiration < expiration) {
+  #setTimer(expiration: number, ttl: number) {
+    if (this.#timerExpiration && this.#timerExpiration < expiration) {
       return
     }
 
-    if (this.timer) {
-      clearTimeout(this.timer)
+    if (this.#timer) {
+      clearTimeout(this.#timer)
     }
 
     const t = setTimeout(
       () => {
-        this.timer = undefined
-        this.timerExpiration = undefined
+        this.#timer = undefined
+        this.#timerExpiration = undefined
         this.purgeStale()
-        for (const exp in this.expirations) {
-          const e = Number(exp)
-          this.setTimer(e, e - now())
-          break
+        const e = this.#firstExpiration()
+        if (e !== undefined) {
+          this.#setTimer(e, e - now())
         }
       },
       Math.min(TIMER_MAX, Math.max(0, ttl)),
@@ -175,48 +255,90 @@ export class TTLCache<K = unknown, V = unknown> {
     // affordance for non-node envs
     if (t.unref) t.unref()
 
-    this.timerExpiration = expiration
-    this.timer = t
+    this.#timerExpiration = expiration
+    this.#timer = t
   }
 
-  /**
-   * hang onto the timer so we can clearTimeout if all items
-   * are deleted. Platforms without Timer.unref() hang otherwise.
-   */
-  cancelTimer() {
-    if (this.timer) {
-      clearTimeout(this.timer)
-      this.timerExpiration = undefined
-      this.timer = undefined
+  #firstExpiration() {
+    for (const hi in this.#expirations) {
+      for (const lo in this.#expirations[hi]) {
+        return Number(hi) * SPLIT + Number(lo)
+      }
+    }
+  }
+
+  // remove a key from the list of keys that expire at a given time
+  #unlist(key: K, expiration: number) {
+    const hi = Math.floor(expiration / SPLIT)
+    const lo = expiration % SPLIT
+    const lows = this.#expirations[hi] as Record<number, K[]>
+    const keys = lows[lo] as K[]
+    if (keys.length > 1) {
+      lows[lo] = keys.filter(k => k !== key)
+      return
+    }
+    delete lows[lo]
+    if (isEmpty(lows)) {
+      delete this.#expirations[hi]
+    }
+  }
+
+  // remove entries that are already out of the expiration lists
+  #remove(keys: Iterable<K>, reason: DisposeReason) {
+    const entries: [K, V][] = []
+    for (const key of keys) {
+      entries.push([key, this.#data.get(key) as V])
+      this.#data.delete(key)
+      this.#expirationMap.delete(key)
+    }
+    for (const [key, val] of entries) {
+      this.dispose(val, key, reason)
     }
   }
 
   /**
-   * @deprecated Use {@link cancelTimer} (no "s")
+   * Clear the internal timer, and stop the automatic removal of items
+   * when their TTL expires.
+   *
+   * This allows the process to exit normally on platforms where the
+   * timer does not have an `unref()` method. The timer starts again
+   * the next time that an item with a new expiration time is set.
    */
-  cancelTimers() {
-    process.emitWarning(
-      'TTLCache.cancelTimers has been renamed to ' +
-        'TTLCache.cancelTimer (no "s"), and will be removed in the next ' +
-        'major version update',
-    )
-    return this.cancelTimer()
+  cancelTimer() {
+    if (this.#timer) {
+      clearTimeout(this.#timer)
+      this.#timerExpiration = undefined
+      this.#timer = undefined
+    }
   }
 
+  /**
+   * Delete all items from the cache. Calls `dispose` for each one with
+   * the reason `'delete'`.
+   */
   clear() {
     const entries =
       this.dispose !== TTLCache.prototype.dispose ? [...this] : []
-    this.data.clear()
-    this.expirationMap.clear()
-    this.immortalKeys.clear()
+    this.#data.clear()
+    this.#expirationMap.clear()
+    this.#immortalKeys.clear()
     // no need for any purging now
     this.cancelTimer()
-    this.expirations = Object.create(null)
+    this.#expirations = Object.create(null)
     for (const [key, val] of entries) {
       this.dispose(val, key, 'delete')
     }
   }
 
+  /**
+   * Set the TTL of an item, counted from now. The default is the `ttl`
+   * that was set in the constructor.
+   *
+   * Does nothing if the key is not in the cache, or if no `ttl` is
+   * given and the cache has no default.
+   *
+   * @throws TypeError if `ttl` is not a positive integer or `Infinity`
+   */
   setTTL(key: K, ttlOpt: TTL | undefined = this.ttl) {
     const ttl = toMs(ttlOpt)
     if (ttl !== undefined && !isPosIntOrInf(ttl)) {
@@ -224,35 +346,47 @@ export class TTLCache<K = unknown, V = unknown> {
     }
     // A missing key has no TTL to set. With no ttl given and no
     // default, keep the current expiration.
-    if (ttl === undefined || !this.data.has(key)) {
+    if (ttl === undefined || !this.#data.has(key)) {
       return
     }
-    const current = this.expirationMap.get(key)
-    if (current !== undefined) {
+    const current = this.#expirationMap.get(key)
+    if (current !== undefined && current !== Infinity) {
       // remove from the expirations list, so it isn't purged
-      const exp = this.expirations[current]
-      if (!exp || exp.length <= 1) {
-        delete this.expirations[current]
-      } else {
-        this.expirations[current] = exp.filter(k => k !== key)
-      }
+      this.#unlist(key, current)
     }
 
     if (ttl !== Infinity) {
-      this.immortalKeys.delete(key)
+      this.#immortalKeys.delete(key)
       const expiration = Math.floor(now() + ttl)
-      this.expirationMap.set(key, expiration)
-      if (!this.expirations[expiration]) {
-        this.expirations[expiration] = []
-        this.setTimer(expiration, ttl)
+      this.#expirationMap.set(key, expiration)
+      const hi = Math.floor(expiration / SPLIT)
+      const lo = expiration % SPLIT
+      const lows = (this.#expirations[hi] ??= Object.create(
+        null,
+      ) as Record<number, K[]>)
+      const keys = lows[lo]
+      if (keys) {
+        keys.push(key)
+      } else {
+        lows[lo] = [key]
+        this.#setTimer(expiration, ttl)
       }
-      this.expirations[expiration].push(key)
     } else {
-      this.immortalKeys.add(key)
-      this.expirationMap.set(key, Infinity)
+      this.#immortalKeys.add(key)
+      this.#expirationMap.set(key, Infinity)
     }
   }
 
+  /**
+   * Store a value in the cache.
+   *
+   * If the cache is then over `max`, the items that expire soonest are
+   * evicted.
+   *
+   * @returns the cache object
+   * @throws TypeError if `ttl` is not a positive integer or `Infinity`,
+   * or if no `ttl` is given and the cache has no default
+   */
   set(
     key: K,
     val: V,
@@ -266,31 +400,38 @@ export class TTLCache<K = unknown, V = unknown> {
     if (!isPosIntOrInf(ttl)) {
       throw new TypeError('ttl must be positive integer or Infinity')
     }
-    if (this.expirationMap.has(key)) {
+    if (this.#expirationMap.has(key)) {
       if (!noUpdateTTL) {
         this.setTTL(key, ttl)
       }
       // has old value
-      const oldValue = this.data.get(key)
-      const disp = !noDisposeOnSet && this.data.has(key)
+      const oldValue = this.#data.get(key)
+      const disp = !noDisposeOnSet && this.#data.has(key)
       if (oldValue !== val) {
-        this.data.set(key, val)
+        this.#data.set(key, val)
         if (disp) {
           this.dispose(oldValue as V, key, 'set')
         }
       }
     } else {
-      this.data.set(key, val)
+      this.#data.set(key, val)
       this.setTTL(key, ttl)
     }
 
     while (this.size > this.max) {
-      this.purgeToCapacity()
+      this.#purgeToCapacity()
     }
 
     return this
   }
 
+  /**
+   * Return `true` if the key is in the cache.
+   *
+   * With `updateAgeOnHas`, the TTL of the item starts again. With
+   * `checkAgeOnHas`, an item that is past its TTL is deleted, and the
+   * result is `false`.
+   */
   has(
     key: K,
     {
@@ -299,7 +440,7 @@ export class TTLCache<K = unknown, V = unknown> {
       updateAgeOnHas = this.updateAgeOnHas,
     }: HasOptions<K, V> = {},
   ) {
-    if (this.data.has(key)) {
+    if (this.#data.has(key)) {
       if (checkAgeOnHas && this.getRemainingTTL(key) === 0) {
         this.delete(key)
         return false
@@ -312,8 +453,14 @@ export class TTLCache<K = unknown, V = unknown> {
     return false
   }
 
+  /**
+   * Return the number of ms before an item expires.
+   *
+   * Returns `0` if the key is not in the cache or is already expired,
+   * and `Infinity` if the item does not expire.
+   */
   getRemainingTTL(key: K) {
-    const expiration = this.expirationMap.get(key)
+    const expiration = this.#expirationMap.get(key)
     return expiration === Infinity
       ? expiration
       : expiration !== undefined
@@ -321,6 +468,14 @@ export class TTLCache<K = unknown, V = unknown> {
         : 0
   }
 
+  /**
+   * Get the value of an item. Returns `undefined` if the key is not in
+   * the cache.
+   *
+   * With `updateAgeOnGet`, the TTL of the item starts again. With
+   * `checkAgeOnGet`, an item that is past its TTL is deleted, and the
+   * result is `undefined`.
+   */
   get(
     key: K,
     {
@@ -329,31 +484,32 @@ export class TTLCache<K = unknown, V = unknown> {
       checkAgeOnGet = this.checkAgeOnGet,
     }: GetOptions<K, V> = {},
   ) {
-    const val = this.data.get(key)
+    const val = this.#data.get(key)
     if (checkAgeOnGet && this.getRemainingTTL(key) === 0) {
       this.delete(key)
       return undefined
     }
-    if (updateAgeOnGet && this.data.has(key)) {
+    if (updateAgeOnGet && this.#data.has(key)) {
       this.setTTL(key, ttl)
     }
     return val
   }
 
+  /**
+   * Remove an item from the cache. Calls `dispose` with the reason
+   * `'delete'`.
+   *
+   * @returns `true` if the key was in the cache
+   */
   delete(key: K) {
-    const current = this.expirationMap.get(key)
+    const current = this.#expirationMap.get(key)
     if (current !== undefined) {
-      const value = this.data.get(key) as V
-      this.data.delete(key)
-      this.expirationMap.delete(key)
-      this.immortalKeys.delete(key)
-      const exp = this.expirations[current]
-      if (exp) {
-        if (exp.length <= 1) {
-          delete this.expirations[current]
-        } else {
-          this.expirations[current] = exp.filter(k => k !== key)
-        }
+      const value = this.#data.get(key) as V
+      this.#data.delete(key)
+      this.#expirationMap.delete(key)
+      this.#immortalKeys.delete(key)
+      if (current !== Infinity) {
+        this.#unlist(key, current)
       }
       this.dispose(value, key, 'delete')
       if (this.size === 0) {
@@ -364,73 +520,73 @@ export class TTLCache<K = unknown, V = unknown> {
     return false
   }
 
-  purgeToCapacity() {
-    for (const exp in this.expirations) {
-      const keys = this.expirations[exp] as K[]
-      if (this.size - keys.length >= this.max) {
-        delete this.expirations[exp]
-        const entries: [K, V][] = []
-        for (const key of keys) {
-          entries.push([key, this.data.get(key) as V])
-          this.data.delete(key)
-          this.expirationMap.delete(key)
+  #purgeToCapacity() {
+    const expirations = this.#expirations
+    for (const hi in expirations) {
+      const lows = expirations[hi] as Record<number, K[]>
+      for (const lo in lows) {
+        const over = this.size - this.max
+        if (over <= 0) {
+          return
         }
-        for (const [key, val] of entries) {
-          this.dispose(val, key, 'evict')
+        const keys = lows[lo] as K[]
+        if (keys.length <= over) {
+          delete lows[lo]
+          this.#remove(keys, 'evict')
+        } else {
+          this.#remove(keys.splice(0, over), 'evict')
         }
-      } else {
-        const s = this.size - this.max
-        const entries: [K, V][] = []
-        for (const key of keys.splice(0, s)) {
-          entries.push([key, this.data.get(key) as V])
-          this.data.delete(key)
-          this.expirationMap.delete(key)
-        }
-        for (const [key, val] of entries) {
-          this.dispose(val, key, 'evict')
-        }
-        return
+      }
+      if (isEmpty(lows)) {
+        delete expirations[hi]
       }
     }
 
     // only immortal entries are left, so evict the oldest of those
-    let s = this.size - this.max
-    const entries: [K, V][] = []
-    for (const key of this.immortalKeys) {
-      if (s-- <= 0) break
-      entries.push([key, this.data.get(key) as V])
-      this.data.delete(key)
-      this.expirationMap.delete(key)
-      this.immortalKeys.delete(key)
+    let over = this.size - this.max
+    const keys: K[] = []
+    for (const key of this.#immortalKeys) {
+      if (over-- <= 0) break
+      keys.push(key)
+      this.#immortalKeys.delete(key)
     }
-    for (const [key, val] of entries) {
-      this.dispose(val, key, 'evict')
-    }
+    this.#remove(keys, 'evict')
   }
 
+  /**
+   * The number of items in the cache
+   */
   get size() {
-    return this.data.size
+    return this.#data.size
   }
 
+  /**
+   * Remove all items that are past their TTL. Calls `dispose` for each
+   * one with the reason `'stale'`.
+   *
+   * The internal timer calls this, so it is not usually necessary to call
+   * it. A subclass can override it to act after each purge.
+   */
   purgeStale() {
     const n = Math.ceil(now())
-    for (const exp in this.expirations) {
-      if (exp === 'Infinity' || Number(exp) > n) {
-        return
+    const expirations = this.#expirations
+    for (const hi in expirations) {
+      const lows = expirations[hi] as Record<number, K[]>
+      const base = Number(hi) * SPLIT
+      for (const lo in lows) {
+        if (base + Number(lo) > n) {
+          return
+        }
+        const keys = lows[lo] as K[]
+        delete lows[lo]
+        this.#remove(keys, 'stale')
+        // dispose() can call clear(), which makes a new object
+        if (this.#expirations !== expirations) {
+          return
+        }
       }
-
-      // mysterious need for a guard here?
-      // https://github.com/isaacs/ttlcache/issues/26
-      const keys = [...(this.expirations[exp] || [])]
-      const entries: [K, V][] = []
-      delete this.expirations[exp]
-      for (const key of keys) {
-        entries.push([key, this.data.get(key) as V])
-        this.data.delete(key)
-        this.expirationMap.delete(key)
-      }
-      for (const [key, val] of entries) {
-        this.dispose(val, key, 'stale')
+      if (isEmpty(lows)) {
+        delete expirations[hi]
       }
     }
     if (this.size === 0) {
@@ -438,36 +594,42 @@ export class TTLCache<K = unknown, V = unknown> {
     }
   }
 
+  /**
+   * Walk each `[key, value]` pair, from the soonest expiration to the
+   * latest. Items that expire at the same time are in the order that they
+   * were set. Items that do not expire are last.
+   */
   *entries() {
-    for (const exp in this.expirations) {
-      for (const key of this.expirations[exp] as K[]) {
-        yield [key, this.data.get(key)] as [K, V]
-      }
-    }
-    for (const key of this.immortalKeys) {
-      yield [key, this.data.get(key)] as [K, V]
+    for (const key of this.keys()) {
+      yield [key, this.#data.get(key)] as [K, V]
     }
   }
+  /**
+   * Walk each key, from the soonest expiration to the latest. Items that
+   * do not expire are last.
+   */
   *keys() {
-    for (const exp in this.expirations) {
-      for (const key of this.expirations[exp] as K[]) {
-        yield key
+    for (const hi in this.#expirations) {
+      const lows = this.#expirations[hi] as Record<number, K[]>
+      for (const lo in lows) {
+        yield* lows[lo] as K[]
       }
     }
-    for (const key of this.immortalKeys) {
-      yield key
-    }
+    yield* this.#immortalKeys
   }
+  /**
+   * Walk each value, from the soonest expiration to the latest. Items
+   * that do not expire are last.
+   */
   *values() {
-    for (const exp in this.expirations) {
-      for (const key of this.expirations[exp] as K[]) {
-        yield this.data.get(key) as V
-      }
-    }
-    for (const key of this.immortalKeys) {
-      yield this.data.get(key) as V
+    for (const key of this.keys()) {
+      yield this.#data.get(key) as V
     }
   }
+  /**
+   * The default iteration of the cache. The same as
+   * {@link TTLCache#entries}.
+   */
   [Symbol.iterator]() {
     return this.entries()
   }

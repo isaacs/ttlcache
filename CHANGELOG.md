@@ -1,3 +1,27 @@
+## 3.0
+
+- Keep entries in expiration order when an expiration time is
+  `2**32 - 1` ms or more. This happened with a TTL over about 49.7
+  days, in a process that ran for longer than that, and whenever
+  the `Date.now()` fallback was in use.
+- The internal fields `expirations`, `data`, `expirationMap`,
+  `immortalKeys`, `timer`, and `timerExpiration`, and the internal
+  methods `setTimer()` and `purgeToCapacity()`, are now private.
+- Remove the deprecated `cancelTimers()` method. Use
+  `cancelTimer()`.
+- Accept a `Temporal.Duration` as a `ttl`. The type definitions
+  now need the `Temporal` types of TypeScript.
+- `setTTL()`, `get()`, and `has()` throw a `TypeError` for a
+  `ttl` that is not a positive integer or `Infinity`.
+- `setTTL()` does nothing for a key that is not in the cache.
+- With no default `ttl`, an age update with no `ttl` given keeps
+  the current expiration. It used to make the entry immortal.
+- When the cache is over `max` and only immortal entries are left,
+  evict the oldest of them. `set()` used to loop forever.
+- `get()` with `updateAgeOnGet` no longer makes an entry for a
+  missing key.
+- `clear()` removes immortal entries from iteration.
+
 ## 2.1
 
 - Add `updateAgeOnHas` and `checkAgeOnHas` options to match

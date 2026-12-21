@@ -3,7 +3,6 @@ import { TTLCache } from '../src/index.ts'
 
 test('eviction', () => {
   const clock = fakeClock({ now: 1 })
-  const start = Math.floor(performance.now())
   let didReSet = false
   const c = new TTLCache({
     max: 2,
@@ -29,20 +28,21 @@ test('eviction', () => {
   clock.tickSync(1)
   c.set('a', 'b')
 
-  assert.match(c, {
-    expirations: { [start + 1002]: ['a', 'key'] },
-    data: new Map([
-      ['key', 'otherval'],
+  assert.deepEqual(
+    [...c],
+    [
       ['a', 'b'],
-    ]),
-  })
+      ['key', 'otherval'],
+    ],
+  )
+  assert.equal(c.getRemainingTTL('a'), 1000)
+  assert.equal(c.getRemainingTTL('key'), 1000)
 
   c.cancelTimer()
 })
 
 test('stale', () => {
   const clock = fakeClock({ now: 1 })
-  const start = Math.floor(performance.now())
   let didReSet = false
   const c = new TTLCache({
     ttl: 2,
@@ -68,13 +68,15 @@ test('stale', () => {
   c.set('a', 'b')
   clock.tickSync(1)
 
-  assert.match(c, {
-    expirations: { [start + 4]: ['key', 'a'] },
-    data: new Map([
+  assert.deepEqual(
+    [...c],
+    [
       ['key', 'otherval'],
       ['a', 'b'],
-    ]),
-  })
+    ],
+  )
+  assert.equal(c.getRemainingTTL('a'), 1)
+  assert.equal(c.getRemainingTTL('key'), 1)
 
   c.cancelTimer()
 })

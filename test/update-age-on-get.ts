@@ -19,7 +19,7 @@ test('set after get with updateAgeOnGet disposes one time', () => {
 
   cache.set('test', 1)
 
-  assert.match(cache.data, new Map([['test', 1]]))
+  assert.deepEqual([...cache], [['test', 1]])
   assert.equal(cache.has('test'), true)
   assert.equal(cache.get('test'), 1)
   assert.equal(cache.getRemainingTTL('test'), 1000)

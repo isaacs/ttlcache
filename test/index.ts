@@ -4,7 +4,6 @@ import {
   fakeClock,
   type FakeClock,
   mockImport,
-  spyOn,
   stub,
   test,
 } from 'ubqtest'
@@ -38,16 +37,12 @@ test('use date if performance unavailable', async () => {
 
 test('basic operation', async () => {
   const c = new TTLCache({ ttl: 1000 })
-  c.purgeToCapacity()
   c.set(1, 2)
-  c.purgeToCapacity()
   assert.equal(c.has(1), true)
   assert.equal(c.get(1), 2)
   clock.tickSync(1001)
   assert.equal(c.has(1), false)
   assert.equal(c.get(1), undefined)
-  // ensure this doesn't raise an error
-  c.setTimer(10000, -1)
 })
 
 test('constructor - updateAgeOnGet', async () => {
@@ -280,21 +275,119 @@ test('validate the TTL even if the timer has not fired', async () => {
   assert.equal(c.has(2, { checkAgeOnHas: false }), false)
 })
 
-test('cancelTimers warns and cancels the timer', () => {
-  const warn = spyOn(process, 'emitWarning', () => {})
-  const c = new TTLCache<number, number>({ ttl: 10 })
+test('clear in dispose stops a purge of stale entries', () => {
+  const disposals: [number, number, string][] = []
+  const c = new TTLCache<number, number>({
+    ttl: 10,
+    dispose: (value, key, reason) => {
+      disposals.push([value, key, reason])
+      if (reason === 'stale') c.clear()
+    },
+  })
   c.set(1, 1)
-  assert.equal(typeof c.timer, 'object')
-  c.cancelTimers()
-  assert.equal(c.timer, undefined)
-  assert.wasCalledTimes(warn, 1)
-  assert.wasCalledWith(warn, [/renamed to TTLCache\.cancelTimer /])
+  c.set(2, 2, { ttl: 11 })
+  c.cancelTimer()
+  clock.tickSync(20)
+  c.purgeStale()
+  assert.deepEqual(disposals, [
+    [1, 1, 'stale'],
+    [2, 2, 'delete'],
+  ])
+  assert.equal(c.size, 0)
 })
 
-test('purgeStale removes an expiration with no key list', () => {
+test('a purge removes each stale expiration in one call', () => {
   const c = new TTLCache<number, number>({ ttl: 10 })
-  //@ts-expect-error
-  c.expirations[0] = undefined
+  c.set(1, 1)
+  c.set(2, 2, { ttl: 11 })
+  c.set(3, 3, { ttl: 30 })
+  c.cancelTimer()
+  clock.tickSync(20)
   c.purgeStale()
-  assert.deepEqual(Object.keys(c.expirations), [])
+  assert.deepEqual([...c.keys()], [3])
+})
+
+test('clear in dispose stops an eviction', () => {
+  const disposals: [number, number, string][] = []
+  const c = new TTLCache<number, number>({
+    ttl: 10,
+    max: 3,
+    dispose: (value, key, reason) => {
+      disposals.push([value, key, reason])
+      if (reason === 'evict') c.clear()
+    },
+  })
+  c.set(1, 1)
+  c.set(2, 2, { ttl: 11 })
+  c.set(3, 3, { ttl: 12 })
+  c.max = 1
+  c.set(4, 4, { ttl: 13 })
+  assert.deepEqual(disposals, [
+    [1, 1, 'evict'],
+    [2, 2, 'delete'],
+    [3, 3, 'delete'],
+    [4, 4, 'delete'],
+  ])
+  assert.equal(c.size, 0)
+})
+
+test('an eviction removes more than one expiration in one call', () => {
+  const c = new TTLCache<number, number>({ ttl: 10, max: 3 })
+  c.set(1, 1)
+  c.set(2, 2, { ttl: 11 })
+  c.set(3, 3, { ttl: 12 })
+  c.max = 1
+  c.set(4, 4, { ttl: 13 })
+  assert.deepEqual([...c.keys()], [4])
+})
+
+test('delete one of two expirations', () => {
+  const c = new TTLCache<number, number>({ ttl: 10 })
+  c.set(1, 1)
+  c.set(2, 2, { ttl: 20 })
+  assert.equal(c.delete(1), true)
+  assert.deepEqual([...c.keys()], [2])
+  clock.tickSync(21)
+  assert.deepEqual([...c.keys()], [])
+})
+
+test('delete one of two keys with the same expiration', () => {
+  const disposals: [number, number, string][] = []
+  const c = new TTLCache<number, number>({
+    ttl: 10,
+    dispose: (value, key, reason) => {
+      disposals.push([value, key, reason])
+    },
+  })
+  c.set(1, 1)
+  c.set(2, 2)
+  assert.equal(c.delete(1), true)
+  assert.deepEqual([...c.keys()], [2])
+  clock.tickSync(11)
+  assert.deepEqual(disposals, [
+    [1, 1, 'delete'],
+    [2, 2, 'stale'],
+  ])
+})
+
+test('a new entry expires after the last one was deleted', () => {
+  const c = new TTLCache<number, number>({ ttl: 10 })
+  c.set(1, 1)
+  c.delete(1)
+  c.set(2, 2)
+  clock.tickSync(11)
+  assert.equal(c.size, 0)
+})
+
+test('a new entry expires after an eviction emptied its expiration', () => {
+  const c = new TTLCache<number, number>({ ttl: 10, max: 5 })
+  c.set(1, 1)
+  c.set(2, 2)
+  c.max = 1
+  c.set(3, 3, { ttl: 50 })
+  assert.deepEqual([...c.keys()], [3])
+  c.delete(3)
+  c.set(4, 4)
+  clock.tickSync(11)
+  assert.equal(c.size, 0)
 })

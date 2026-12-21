@@ -1,4 +1,4 @@
-import { assert, cleanup, test } from 'ubqtest'
+import { assert, cleanup, spyOn, test } from 'ubqtest'
 import { TTLCache } from '../src/index.ts'
 
 test('clear the timer when the cache is empty', () => {
@@ -8,22 +8,19 @@ test('clear the timer when the cache is empty', () => {
   const { unref } = timer.constructor.prototype
   timer.constructor.prototype.unref = null
   cleanup(() => (timer.constructor.prototype.unref = unref))
+  const clear = spyOn(globalThis, 'clearTimeout')
 
   const cache = new TTLCache({
     max: 10,
     ttl: 10,
   })
 
-  const cacheWithTimer = cache as unknown as {
-    timer: NodeJS.Timeout | undefined
-  }
   cache.set('a', 'b', { ttl: 1e9 })
-  assert.equal(typeof cacheWithTimer.timer, 'object')
+  assert.wasCalledTimes(clear, 0)
   cache.clear()
-  assert.equal(cacheWithTimer.timer, undefined)
+  assert.wasCalledTimes(clear, 1)
 
   cache.set('a', 'b', { ttl: 1e9 })
-  assert.equal(typeof cacheWithTimer.timer, 'object')
   cache.delete('a')
-  assert.equal(cacheWithTimer.timer, undefined)
+  assert.wasCalledTimes(clear, 2)
 })
