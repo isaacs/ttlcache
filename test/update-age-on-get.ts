@@ -26,3 +26,34 @@ test('set after get with updateAgeOnGet disposes one time', () => {
   cache.set('test', 2)
   assert.deepEqual(disposes, [[1, 'test', 'set']])
 })
+
+test('getting a missing key does not create an expiring entry', () => {
+  const clock = fakeClock({ now: 1 })
+  const disposals: unknown[][] = []
+  const cache = new TTLCache<string, number>({
+    ttl: 10,
+    updateAgeOnGet: true,
+    dispose: (value, key, reason) => {
+      disposals.push([value, key, reason])
+    },
+  })
+
+  assert.equal(cache.get('missing'), undefined)
+  assert.deepEqual([...cache], [])
+  clock.tickSync(11)
+  assert.deepEqual(disposals, [])
+})
+
+test('getting a stored undefined value refreshes its TTL', () => {
+  const clock = fakeClock({ now: 1 })
+  const cache = new TTLCache<string, undefined>({
+    ttl: 10,
+    updateAgeOnGet: true,
+  })
+
+  cache.set('present', undefined)
+  clock.tickSync(5)
+  assert.equal(cache.get('present'), undefined)
+  clock.tickSync(6)
+  assert.equal(cache.has('present'), true)
+})
