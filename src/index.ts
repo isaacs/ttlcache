@@ -625,7 +625,7 @@ export class TTLCache<K = unknown, V = unknown> {
    * it. A subclass can override it to act after each purge.
    */
   purgeStale() {
-    const n = Math.ceil(now())
+    const n = now()
     const expirations = this.#expirations
     for (const hi in expirations) {
       const lows = expirations[hi] as Record<number, K[]>
