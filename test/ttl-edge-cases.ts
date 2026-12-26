@@ -1,4 +1,4 @@
-import { assert, fakeClock, test } from 'ubqtest'
+import { assert, fakeClock, stub, test } from 'ubqtest'
 import { TTLCache } from '../src/index.ts'
 
 test('clear removes immortal entries from iteration', () => {
@@ -65,4 +65,21 @@ test('with no default ttl, an age update keeps the expiration', () => {
   assert.equal(c.getRemainingTTL('a'), 6)
   clock.tickSync(7)
   assert.equal(c.has('a'), false)
+})
+
+test('purgeStale waits until the expiration on a fractional clock', () => {
+  let now = 10.25
+  stub(performance, 'now', () => now)
+  const c = new TTLCache<string, number>({ ttl: 10, checkAgeOnGet: true })
+  c.set('a', 1)
+  c.cancelTimer()
+
+  now = 19.75
+  assert.equal(c.getRemainingTTL('a'), 1)
+  c.purgeStale()
+  assert.equal(c.get('a'), 1)
+
+  now = 20
+  c.purgeStale()
+  assert.equal(c.size, 0)
 })
