@@ -80,3 +80,51 @@ test('stale', () => {
 
   c.cancelTimer()
 })
+
+for (const [name, update] of [
+  ['set', (c: TTLCache<string, number>) => c.set('b', 3)],
+  ['setTTL', (c: TTLCache<string, number>) => c.setTTL('b')],
+  [
+    'get with updateAgeOnGet',
+    (c: TTLCache<string, number>) => c.get('b', { updateAgeOnGet: true }),
+  ],
+] as const) {
+  test(`${name} of the last item in dispose, eviction`, () => {
+    const clock = fakeClock({ now: 1 })
+    const c = new TTLCache<string, number>({
+      max: 1,
+      ttl: 50,
+      dispose: (_, key) => {
+        if (key === 'a') update(c)
+      },
+    })
+
+    c.set('a', 1, { ttl: 10 })
+    c.set('b', 2)
+    assert.deepEqual([...c.keys()], ['b'])
+
+    clock.tickSync(100)
+    assert.equal(c.size, 0)
+    assert.equal(c.delete('b'), false)
+  })
+
+  test(`${name} of the last item in dispose, stale`, () => {
+    const clock = fakeClock({ now: 1 })
+    const c = new TTLCache<string, number>({
+      ttl: 50,
+      dispose: (_, key) => {
+        if (key === 'a') update(c)
+      },
+    })
+
+    c.set('a', 1, { ttl: 10 })
+    c.set('b', 2, { ttl: 20 })
+    clock.tickSync(10)
+    assert.deepEqual([...c.keys()], ['b'])
+    assert.equal(c.getRemainingTTL('b'), 50)
+
+    clock.tickSync(100)
+    assert.equal(c.size, 0)
+    assert.equal(c.delete('b'), false)
+  })
+}

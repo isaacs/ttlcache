@@ -593,7 +593,8 @@ export class TTLCache<K = unknown, V = unknown> {
           this.#remove(keys.splice(0, over), 'evict')
         }
       }
-      if (isEmpty(lows)) {
+      // dispose() can move the last key, which makes a new object
+      if (expirations[hi] === lows && isEmpty(lows)) {
         delete expirations[hi]
       }
     }
@@ -641,7 +642,8 @@ export class TTLCache<K = unknown, V = unknown> {
           return
         }
       }
-      if (isEmpty(lows)) {
+      // dispose() can move the last key, which makes a new object
+      if (expirations[hi] === lows && isEmpty(lows)) {
         delete expirations[hi]
       }
     }
