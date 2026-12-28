@@ -66,3 +66,18 @@ test('with no default ttl, an age update keeps the expiration', () => {
   clock.tickSync(7)
   assert.equal(c.has('a'), false)
 })
+
+test('set with noUpdateTTL still updates the ttl of an expired item', () => {
+  const clock = fakeClock({ now: 1 })
+  const c = new TTLCache<string, number>({ ttl: 10, noUpdateTTL: true })
+  c.set('a', 1)
+  // stop the automatic purge, so the item is expired but still present,
+  // as when set() runs after the expiration but before the timer fires
+  c.cancelTimer()
+  clock.tickSync(11)
+  c.set('a', 2)
+  assert.equal(c.get('a'), 2)
+  assert.equal(c.getRemainingTTL('a'), 10)
+  c.purgeStale()
+  assert.equal(c.get('a'), 2)
+})
