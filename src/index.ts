@@ -457,7 +457,9 @@ export class TTLCache<K = unknown, V = unknown> {
       throw new TypeError('ttl must be positive integer or Infinity')
     }
     if (this.#expirationMap.has(key)) {
-      if (!noUpdateTTL) {
+      // an expired item is treated as a new set(), so its ttl is
+      // updated even when noUpdateTTL is set
+      if (!noUpdateTTL || this.getRemainingTTL(key) === 0) {
         this.setTTL(key, ttl)
       }
       // has old value
