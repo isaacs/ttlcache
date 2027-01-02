@@ -428,6 +428,9 @@ export class TTLCache<K = unknown, V = unknown> {
         this.#setTimer(expiration, ttl)
       }
     } else {
+      // Re-adding moves an already-immortal key to the end, so a
+      // refreshed entry is not the oldest when evicting to capacity
+      this.#immortalKeys.delete(key)
       this.#immortalKeys.add(key)
       this.#expirationMap.set(key, Infinity)
     }

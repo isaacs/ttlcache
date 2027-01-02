@@ -31,3 +31,19 @@ test('entries that expire are evicted before immortal entries', () => {
   assert.deepEqual([...c.keys()], ['a', 'c'])
   c.cancelTimer()
 })
+
+test('refreshing an immortal entry makes it the newest', () => {
+  const c = new TTLCache<string, number>({ max: 2, ttl: Infinity })
+  c.set('a', 1)
+  c.set('b', 2)
+  c.set('a', 10)
+  assert.deepEqual([...c.keys()], ['b', 'a'])
+  c.set('c', 3)
+  assert.deepEqual(
+    [...c],
+    [
+      ['a', 10],
+      ['c', 3],
+    ],
+  )
+})
